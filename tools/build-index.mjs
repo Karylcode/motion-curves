@@ -3,6 +3,7 @@
 // 用法：node tools/build-index.mjs（Unity 匯出新動作後跑一次）
 import { readdirSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 
 // 清單順序：先照武器（WEAPON_ORDER，通用的表情放最後），同武器照類型（TYPE_ORDER），同類型照名稱裡的姿態、方向、編號
@@ -14,7 +15,8 @@ const WEAPON_ORDER = ['單手劍', '大劍', '武士刀', '雙刀', '雙苦無',
 const rank = (list, v) => { const i = list.indexOf(v); return i < 0 ? list.length : i; };
 
 const root = new URL('../public/motions/', import.meta.url);
-const rootPath = root.pathname.replace(/^\/([A-Za-z]:)/, '$1');
+// URL 換成檔案路徑要用 fileURLToPath：pathname 裡的中文、空白是編碼過的（%E6…），直接當路徑會找不到檔案
+const rootPath = fileURLToPath(root);
 // 中文名、英文名、類型、描述、標籤的來源是 names.json：curves.json 開頭的 label／en／type／description／tags 照它更新（改名不用重新從 Unity 匯出）
 const namesFile = join(rootPath, 'names.json');
 const names = existsSync(namesFile) ? JSON.parse(readFileSync(namesFile, 'utf8')) : {};
@@ -65,7 +67,6 @@ console.log(`index.json：${list.length} 支動作（照 names.json 更新名稱
 
 // .gz 比原檔舊（或沒有）才重壓。Tailscale 提供過的檔案刪不掉但可以覆寫，所以直接寫同一個檔名
 // play.json.gz＝angles.json 拿掉 worldPositions（網頁播放用不到，只有 verify 要，佔一半大小），只存 .gz
-const dirPath = (u) => u.pathname.replace(/^\/([A-Za-z]:)/, '$1');
 let made = 0, before = 0, after = 0;
 function compress(src, gz, transform) {
   if (!existsSync(gz) || statSync(gz).mtimeMs < statSync(src).mtimeMs) {
@@ -74,7 +75,7 @@ function compress(src, gz, transform) {
   }
   before += statSync(src).size; after += statSync(gz).size;
 }
-const motionsDir = dirPath(root);
+const motionsDir = rootPath;
 compress(join(motionsDir, 'index.json'), join(motionsDir, 'index.json.gz'));
 for (const m of list) {
   for (const n of ['curves', 'angles', 'analysis']) compress(join(motionsDir, m.id, `${n}.json`), join(motionsDir, m.id, `${n}.json.gz`));
@@ -85,6 +86,6 @@ for (const m of list) {
   });
 }
 // 角色檔（貼圖是 PNG 壓不太動，但網格還能省三成）；劍幾乎都是貼圖，不壓
-const modelsDir = dirPath(new URL('../public/models/', import.meta.url));
+const modelsDir = fileURLToPath(new URL('../public/models/', import.meta.url));
 compress(join(modelsDir, 'AvatarSample_A.vrm'), join(modelsDir, 'AvatarSample_A.vrm.gz'));
 console.log(`.gz：重壓 ${made} 個，全部 ${(before / 1048576).toFixed(1)} MB → ${(after / 1048576).toFixed(1)} MB`);
