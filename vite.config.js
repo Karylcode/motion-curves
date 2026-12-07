@@ -1,7 +1,7 @@
 import { defineConfig } from 'vite';
 import { mkdirSync, writeFileSync, existsSync, statSync, createReadStream } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 
 // 本機開發伺服器才有：網頁上「存成檔案」把瀏覽器匯入的動作寫進 public/motions/<id>/，再跑 build-index 更新清單
 function saveMotion() {
@@ -10,14 +10,22 @@ function saveMotion() {
     configureServer(server) {
       // public/motions 直接從硬碟讀：Vite 只認得啟動時就有的 public 檔案，剛存的動作會被當成找不到
       server.middlewares.use('/motions', (req, res, next) => {
-        const file = join(server.config.root, 'public', 'motions', decodeURIComponent(req.url.split('?')[0]));
-        if (req.method !== 'GET' || file.includes('..') || !existsSync(file) || !statSync(file).isFile()) { next(); return; }
+        // 只給 public/motions 底下的檔案。join 會先把 .. 消掉，所以要比對組好的路徑還在不在這個資料夾裡，不能只找字串裡有沒有 ..
+        const base = resolve(server.config.root, 'public', 'motions');
+        let file;
+        try { file = join(base, decodeURIComponent(req.url.split('?')[0])); } catch { next(); return; }  // 網址編碼壞掉
+        if (req.method !== 'GET' || !file.startsWith(base + sep) || !existsSync(file) || !statSync(file).isFile()) { next(); return; }
         res.setHeader('content-type', file.endsWith('.gz') ? 'application/gzip' : 'application/json; charset=utf-8');
         res.setHeader('cache-control', 'no-cache');
         createReadStream(file).pipe(res);
       });
       server.middlewares.use('/api/save-motion', (req, res) => {
         if (req.method !== 'POST') { res.statusCode = 405; res.end(); return; }
+        // 只收這個網頁自己送的 JSON：瀏覽器裡別的網站也連得到 127.0.0.1，不擋的話能往 public/motions 寫檔
+        const origin = req.headers.origin;
+        let sameOrigin = !origin;  // 沒有 Origin＝不是瀏覽器跨站送的（例如 curl）
+        try { if (origin) sameOrigin = new URL(origin).host === req.headers.host; } catch { /* Origin 格式不對就當成別的網站 */ }
+        if (!sameOrigin || !/^application\/json\b/i.test(req.headers['content-type'] ?? '')) { res.statusCode = 403; res.end('只接受這個網頁自己送的 JSON'); return; }
         const chunks = [];
         req.on('data', (c) => chunks.push(c));
         req.on('end', () => {
